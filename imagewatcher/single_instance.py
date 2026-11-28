@@ -8,7 +8,11 @@ Se usa un socket Unix en XDG_RUNTIME_DIR y un fichero de bloqueo con
 flock. El bloqueo evita que dos procesos que arrancan a la vez se
 consideren ambos principales.
 """
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows
+    fcntl = None
+
 import logging
 import os
 import socket
@@ -25,6 +29,8 @@ logger = logging.getLogger(__name__)
 
 def default_socket_path():
     """Ruta del socket de la sesion actual (por usuario)."""
+    if os.name == "nt":
+        return Path(tempfile.gettempdir()) / f"{__app_id__}.lock"
     runtime = os.environ.get("XDG_RUNTIME_DIR")
     base = Path(runtime) if runtime else Path(tempfile.gettempdir())
     try:
@@ -46,6 +52,7 @@ class SingleInstance:
         self._callback = None
         self._pending = None
         self._primary = False
+        self._mutex = None
 
     @property
     def is_primary(self):
@@ -62,13 +69,46 @@ class SingleInstance:
         """Devuelve True si somos la instancia principal.
 
         Si ya hay una instancia viva le envia ``command`` y devuelve False.
+        En Windows se usa un mutex con nombre; la segunda instancia sale sin
+        activar la primera (limitacion conocida).
         """
+        if os.name == "nt":
+            return self._acquire_windows()
         if not self._lock():
             self._notify_existing(command, timeout)
             return False
         self._start_server()
         self._primary = True
         return True
+
+    def _acquire_windows(self):
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            kernel32 = ctypes.windll.kernel32
+            kernel32.CreateMutexW.restype = wintypes.HANDLE
+            kernel32.CreateMutexW.argtypes = [
+                ctypes.c_void_p,
+                wintypes.BOOL,
+                wintypes.LPCWSTR,
+            ]
+            kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+            handle = kernel32.CreateMutexW(None, False, f"Local\\{__app_id__}")
+            if not handle:
+                self._primary = True
+                return True
+            if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+                kernel32.CloseHandle(handle)
+                self._primary = False
+                return False
+            self._mutex = handle
+            self._primary = True
+            return True
+        except Exception:
+            # Si falla el mutex, es preferible abrir la app que bloquearla.
+            self._primary = True
+            return True
 
     # ------------------------------------------------------------ locking
     def _lock(self):
@@ -171,6 +211,14 @@ class SingleInstance:
 
     # ------------------------------------------------------------ cleanup
     def close(self):
+        if self._mutex is not None:
+            try:
+                import ctypes
+
+                ctypes.windll.kernel32.CloseHandle(self._mutex)
+            except Exception:
+                pass
+            self._mutex = None
         if self._watch_id is not None:
             try:
                 GLib.source_remove(self._watch_id)

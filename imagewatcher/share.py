@@ -75,4 +75,7 @@ class LocalShare:
 
 def open_with_external(path):
     """Abre un archivo con la aplicacion predeterminada del escritorio."""
+    if os.name == "nt":
+        os.startfile(str(path))  # type: ignore[attr-defined]
+        return None
     return subprocess.Popen(["xdg-open", str(path)])

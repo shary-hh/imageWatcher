@@ -8,7 +8,7 @@ Scripts para generar los paquetes del imageWatcher.
 | `build_appimage.sh` | `dist/imageWatcher-<version>-x86_64.AppImage` |
 | `build_flatpak.sh` | `dist/imageWatcher-<version>-x86_64.flatpak` |
 | `build_rpm.sh` | `dist/imagewatcher-<version>-1.<dist>.noarch.rpm` |
-| `windows/build_exe.ps1` | `dist/imageWatcher.exe` (ver limitacion en `windows/README.md`) |
+| `windows/build_windows.ps1` | `dist\imageWatcher-<version>-portable.zip` y `dist\imageWatcher-<version>-setup.exe` |
 
 ## Uso
 
@@ -34,7 +34,19 @@ incrementarla ahi antes de empaquetar.
 - RPM: `rpmbuild` o Docker (el script usa `fedora:41` si no hay `rpmbuild`).
   En Fedora instala `rpm-build`, `python3-devel`, `python3-setuptools`,
   `python3-wheel` y `pyproject-rpm-macros`.
-- `.exe`: se compila en Windows con PyInstaller; ver `windows/README.md`.
+- `.exe`: se compila en Windows con PyInstaller + GTK3/PyGObject y NSIS;
+  ver `windows/README.md`.
+
+## Windows
+
+```powershell
+powershell -ExecutionPolicy Bypass -File packaging\windows\build_windows.ps1
+```
+
+Genera `dist\imageWatcher-<version>-portable.zip` y
+`dist\imageWatcher-<version>-setup.exe`. Requiere un Python de Windows con
+PyGObject/GTK3 (MSYS2 o gvsbuild), PyInstaller y NSIS. El script empaqueta
+`ffmpeg.exe` (via `imageio-ffmpeg` o el `PATH`) y la runtime GTK3.
 
 ## Notas
 

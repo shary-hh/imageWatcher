@@ -5,15 +5,18 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "imagewatcher"
 dynamic = ["version"]
-description = "Suite de captura, edicion y grabacion de pantalla para Linux (X11)"
+description = "Suite de captura, edicion y grabacion de pantalla para Linux y Windows"
 readme = "README.md"
 requires-python = ">=3.9"
 license = { text = "MIT" }
 authors = [{ name = "imageWatcher contributors" }]
-keywords = ["screenshot", "capture", "editor", "gtk", "x11", "cinnamon"]
+keywords = ["screenshot", "capture", "editor", "gtk", "x11", "windows", "cinnamon"]
 classifiers = [
     "Environment :: X11 Applications :: GTK",
+    "Environment :: Win32 (MS Windows)",
     "License :: OSI Approved :: MIT License",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
     "Topic :: Multimedia :: Graphics :: Capture :: Screen Capture",
 ]

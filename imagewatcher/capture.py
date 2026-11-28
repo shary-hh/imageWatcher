@@ -117,6 +117,10 @@ def _crop_to_workarea(image):
 
 def virtual_screen_size():
     """Tamano logico del escritorio virtual (todos los monitores)."""
+    if session.is_windows():
+        from . import win32
+
+        return win32.virtual_screen_size()
     if is_wayland():
         _left, _top, width, height = _monitor_bounds()
         if width > 0 and height > 0:
@@ -269,7 +273,11 @@ def capture_screen(include_cursor=False, include_panel=True):
     Con ``include_panel=False`` recorta el panel/barras del escritorio usando
     el area util que publica Gdk para cada monitor.
     """
-    if is_wayland():
+    if session.is_windows():
+        from . import win32
+
+        image = win32.capture_screen(include_cursor=include_cursor)
+    elif is_wayland():
         image = _wayland_capture(include_cursor=include_cursor)
     else:
         root = Gdk.get_default_root_window()
@@ -313,6 +321,11 @@ def capture_region(x, y, width, height, base=None):
         if right <= left or bottom <= top:
             return Image.new("RGBA", (1, 1), (0, 0, 0, 0))
         return base.crop((left, top, right, bottom))
+
+    if session.is_windows():
+        from . import win32
+
+        return win32.capture_region(x, y, width, height)
 
     if is_wayland():
         image = _wayland_cached_screen()
@@ -699,6 +712,17 @@ def _scroll_active_window(times=1, geom=None):
     En Wayland se usa ydotool o wlrctl si estan instalados; sin ellos el
     desplazamiento no es posible porque no hay inyeccion global estandar.
     """
+    if session.is_windows():
+        from . import win32
+
+        if geom is None:
+            geom = active_window_geometry()
+        if geom is None or geom.width <= 0 or geom.height <= 0:
+            return False
+        return win32.scroll_at(
+            geom.x + geom.width // 2, geom.y + geom.height // 2, times
+        )
+
     if is_wayland():
         return _wayland_scroll_active_window(times, geom)
     try:
@@ -1041,6 +1065,15 @@ def _wayland_windows(focused_only=False):
 
 def active_window_geometry():
     """Geometria (x, y, w, h) de la ventana activa incluyendo marco."""
+    if session.is_windows():
+        from . import win32
+
+        rect = win32.active_window_rect()
+        if rect is None:
+            return None
+        geometry = Geometry(*rect[:4])
+        geometry.title = rect[4]
+        return geometry
     if is_wayland():
         windows = _wayland_windows(focused_only=True)
         return windows[0] if windows else None
@@ -1049,6 +1082,15 @@ def active_window_geometry():
 
 def list_windows():
     """Lista de ventanas con nombre y geometria (puede estar vacia en Wayland)."""
+    if session.is_windows():
+        from . import win32
+
+        windows = []
+        for x, y, width, height, title in win32.list_windows():
+            geometry = Geometry(x, y, width, height)
+            geometry.title = title
+            windows.append(geometry)
+        return windows
     if is_wayland():
         return _wayland_windows(focused_only=False)
 
@@ -1084,6 +1126,10 @@ def list_windows():
 
 def window_at(x, y):
     """Ventana (x, y, w, h) bajo un punto, de la mas alta a la mas baja."""
+    if session.is_windows():
+        from . import win32
+
+        return win32.window_at(x, y)
     if is_wayland():
         for window in reversed(list_windows()):
             if (
@@ -1130,6 +1176,11 @@ def window_at(x, y):
 
 def _composite_cursor(image, geom):
     """Compone la imagen real del cursor sobre la captura (best effort)."""
+    if session.is_windows():
+        from . import win32
+
+        box = geom.as_tuple() if hasattr(geom, "as_tuple") else geom
+        return win32.composite_cursor(image, box)
     try:
         from Xlib import X
         from Xlib.ext import xfixes

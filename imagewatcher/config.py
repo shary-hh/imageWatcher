@@ -6,7 +6,13 @@ from pathlib import Path
 from . import __app_id__
 from .actions import HOTKEY_DEFAULTS
 
-CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / __app_id__
+if os.name == "nt":
+    _config_base = Path(
+        os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")
+    )
+    CONFIG_DIR = _config_base / __app_id__
+else:
+    CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / __app_id__
 CONFIG_FILE = CONFIG_DIR / "config.json"
 
 DEFAULTS = {

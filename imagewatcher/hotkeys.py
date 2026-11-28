@@ -105,6 +105,83 @@ CINNAMON_SCREENSHOT_KEYS = (
 
 IGNORED_MASK = 0x0002 | 0x0010  # LockMask | Mod2Mask
 
+# Windows: modificadores de RegisterHotKey y codigos virtuales.
+WINDOWS_MODIFIERS = {
+    "ctrl": 0x0002,
+    "control": 0x0002,
+    "shift": 0x0004,
+    "alt": 0x0001,
+    "mod1": 0x0001,
+    "super": 0x0008,
+    "win": 0x0008,
+    "meta": 0x0008,
+    "mod4": 0x0008,
+}
+WINDOWS_MOD_NOREPEAT = 0x4000
+WINDOWS_WM_HOTKEY = 0x0312
+WINDOWS_WM_QUIT = 0x0012
+WINDOWS_VK = {
+    "escape": 0x1B,
+    "esc": 0x1B,
+    "return": 0x0D,
+    "enter": 0x0D,
+    "space": 0x20,
+    "tab": 0x09,
+    "delete": 0x2E,
+    "backspace": 0x08,
+    "up": 0x26,
+    "down": 0x28,
+    "left": 0x25,
+    "right": 0x27,
+    "home": 0x24,
+    "end": 0x23,
+    "pageup": 0x21,
+    "pagedown": 0x22,
+    "page_up": 0x21,
+    "page_down": 0x22,
+    "print": 0x2C,
+    "printscreen": 0x2C,
+    "print_screen": 0x2C,
+    "print screen": 0x2C,
+    "prtsc": 0x2C,
+    "prtscr": 0x2C,
+    "impr": 0x2C,
+    "imprpant": 0x2C,
+    "impr_pant": 0x2C,
+    "impr pant": 0x2C,
+    "imppm": 0x2C,
+    "imp_pm": 0x2C,
+    "imp pm": 0x2C,
+}
+for _index in range(1, 25):
+    WINDOWS_VK[f"f{_index}"] = 0x6F + _index
+
+
+def windows_hotkey(spec):
+    """Convierte un atajo al formato de RegisterHotKey: (mods, virtual_key)."""
+    if not spec:
+        return None
+    tokens = [token.strip().lower() for token in str(spec).split("+") if token.strip()]
+    if not tokens:
+        return None
+    mods = 0
+    for token in tokens[:-1]:
+        mods |= WINDOWS_MODIFIERS.get(token, 0)
+    key_name = KEY_ALIASES.get(tokens[-1], tokens[-1]).lower()
+    vk = WINDOWS_VK.get(key_name)
+    if vk is None and len(key_name) == 1:
+        vk = ord(key_name.upper())
+    if vk is None and key_name:
+        try:
+            import ctypes
+
+            scan = ctypes.windll.user32.VkKeyScanW(ord(key_name[0]))
+            if scan != -1:
+                vk = scan & 0xFF
+        except Exception:
+            vk = None
+    return (mods, vk) if vk else None
+
 
 def parse_hotkey(spec):
     """Convierte 'Ctrl+Alt+1' o 'ImpPm' en (mascara_modificadores, tecla)."""
@@ -226,6 +303,10 @@ class HotkeyManager:
         self._portal_session = None
         self._portal_subscriptions = []
         self._portal_actions = {}
+        self._win_thread = None
+        self._win_thread_id = None
+        self._win_bindings = {}
+        self._win_ready = None
 
     def _parse(self, spec):
         return parse_hotkey(spec)
@@ -457,9 +538,67 @@ class HotkeyManager:
         self._running = False
         self._portal_actions = {}
 
+    def _start_windows(self, hotkeys):
+        """Registra atajos con RegisterHotKey en un hilo con message loop."""
+        self._running = True
+        self._win_ready = threading.Event()
+        self._win_thread = threading.Thread(
+            target=self._windows_loop, args=(dict(hotkeys),), daemon=True
+        )
+        self._win_thread.start()
+        self._win_ready.wait(2.0)
+
+    def _windows_loop(self, hotkeys):
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        self._win_thread_id = kernel32.GetCurrentThreadId()
+        bindings = {}
+        try:
+            next_id = 1
+            for action, spec in hotkeys.items():
+                parsed = windows_hotkey(spec)
+                if not parsed:
+                    if spec:
+                        self.failures.append(f"Tecla desconocida: {spec}")
+                    continue
+                mods, vk = parsed
+                hotkey_id = 0xB000 + next_id
+                if user32.RegisterHotKey(
+                    None, hotkey_id, mods | WINDOWS_MOD_NOREPEAT, vk
+                ):
+                    bindings[hotkey_id] = action
+                    next_id += 1
+                else:
+                    self.failures.append(
+                        f"El atajo '{spec}' ya esta en uso por otra aplicacion"
+                    )
+            self._win_bindings = bindings
+        finally:
+            self._win_ready.set()
+
+        msg = wintypes.MSG()
+        while self._running and user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            if msg.message == WINDOWS_WM_HOTKEY:
+                action = bindings.get(int(msg.wParam))
+                callback = self._callbacks.get(action) if action else None
+                if callback:
+                    GLib.idle_add(callback)
+        for hotkey_id in list(bindings):
+            try:
+                user32.UnregisterHotKey(None, hotkey_id)
+            except Exception:
+                pass
+        self._win_bindings = {}
+
     def start(self, hotkeys):
         self.stop()
         self.failures = []
+        if session.is_windows():
+            self._start_windows(hotkeys)
+            return
         if session.is_wayland():
             self._start_wayland(hotkeys)
             return
@@ -558,6 +697,19 @@ class HotkeyManager:
         if self._bus is not None or self._portal_session is not None:
             self._close_portal()
         self._running = False
+        if self._win_thread_id is not None:
+            try:
+                import ctypes
+
+                ctypes.windll.user32.PostThreadMessageW(
+                    self._win_thread_id, WINDOWS_WM_QUIT, 0, 0
+                )
+            except Exception:
+                pass
+        if self._win_thread is not None:
+            self._win_thread.join(timeout=1.0)
+            self._win_thread = None
+        self._win_thread_id = None
         if self._thread is not None:
             self._thread.join(timeout=1.0)
             self._thread = None

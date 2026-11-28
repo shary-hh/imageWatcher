@@ -1,9 +1,10 @@
-# imageWatcher (Linux Mint)
+# imageWatcher (Linux / Windows)
 
 Clon **libre y clean-room** de la funcionalidad de [PicPick](https://picpick.app/es/),
 reimplementado desde cero para **Linux** (probado en Linux Mint 22.3 con
-Cinnamon/X11, y compatible con GNOME, KDE Plasma, Sway y Hyprland en Wayland)
-con Python + GTK3 + Pillow + Xlib.
+Cinnamon/X11, y compatible con GNOME, KDE Plasma, Sway y Hyprland en Wayland) y
+**Windows** (captura Win32/GDI, atajos `RegisterHotKey` y grabacion `gdigrab`)
+con Python + GTK3 + Pillow.
 
 > Aviso legal: este proyecto es una reimplementacion independiente basada en las
 > funciones descritas publicamente en la web de PicPick. No contiene ni usa codigo
@@ -32,6 +33,9 @@ con Python + GTK3 + Pillow + Xlib.
 - En **Ventana con desplazamiento**, opcion de recortar la barra fija superior
   (pestanas y barra de direcciones del navegador) del resultado
   (`Preferencias > General`).
+- En **Windows**: captura con `ImageGrab`/GDI, ventana activa y listado con
+  Win32, cursor real, atajos con `RegisterHotKey`, instancia unica con mutex,
+  autostart en la carpeta Startup y grabacion con `ffmpeg -f gdigrab`.
 
 ### Editor de imagenes
 - Anotaciones: lapiz, rotulador, resaltador, linea, flecha, rectangulo, elipse.
@@ -242,6 +246,12 @@ O ejecutar directamente sin instalar:
 python3 -m imagewatcher
 ```
 
+En Windows, usa el instalador o el ZIP portable generados por
+`packaging\windows\build_windows.ps1`:
+
+- `dist\imageWatcher-<version>-setup.exe`
+- `dist\imageWatcher-<version>-portable.zip`
+
 ## Uso
 
 Al arrancar aparece la **barra de captura** flotante y un icono en la bandeja.
@@ -344,7 +354,8 @@ En `packaging/` hay scripts que toman la version desde `imagewatcher/__init__.py
 ./packaging/build_appimage.sh   # dist/imageWatcher-<version>-x86_64.AppImage
 ./packaging/build_flatpak.sh    # dist/imageWatcher-<version>-x86_64.flatpak
 ./packaging/build_rpm.sh        # dist/imagewatcher-<version>-1.<dist>.noarch.rpm
-# .exe (en Windows):  powershell -File packaging\windows\build_exe.ps1
+# Windows (portable + instalador):
+# powershell -ExecutionPolicy Bypass -File packaging\windows\build_windows.ps1
 ```
 
 El Flatpak usa `org.gnome.Platform//50` (incluye Python 3, GTK3, PyGObject y
@@ -359,7 +370,8 @@ Detalles y limitaciones en `packaging/README.md` y
 ```
 imagewatcher/
   app.py           aplicacion, barra, bandeja y preferencias
-  capture.py       captura X11/Wayland (pantalla, ventana, region, cursor)
+  capture.py       captura X11/Wayland/Windows (pantalla, ventana, region, cursor)
+  win32.py         backend Windows: GDI, ventanas, cursor y rueda
   session.py       deteccion de sesion, portal y herramientas Wayland
   region.py        overlay de seleccion de region
   editor.py        editor de imagenes con anotaciones y efectos

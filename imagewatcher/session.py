@@ -26,8 +26,26 @@ PORTAL_SCREENSHOT = "org.freedesktop.portal.Screenshot"
 PORTAL_GLOBAL_SHORTCUTS = "org.freedesktop.portal.GlobalShortcuts"
 
 
+def is_windows():
+    """True si la aplicacion corre en MS Windows."""
+    return os.name == "nt"
+
+
+def prepare_platform():
+    """Ajustes previos a GTK que dependen de la plataforma."""
+    if is_windows():
+        try:
+            from . import win32
+
+            win32.prepare()
+        except Exception:
+            pass
+
+
 def is_wayland():
     """True si la sesion grafica es Wayland (aunque haya XWayland)."""
+    if is_windows():
+        return False
     session = os.environ.get("XDG_SESSION_TYPE", "").lower()
     if session:
         return session == "wayland"
@@ -37,6 +55,8 @@ def is_wayland():
 
 
 def session_name():
+    if is_windows():
+        return "windows"
     return "wayland" if is_wayland() else "x11"
 
 

@@ -1,37 +1,67 @@
 # Empaquetado para Windows (.exe)
 
-Genera `imageWatcher.exe` con PyInstaller:
+Genera dos artefactos:
+
+- **Portable:** `dist\imageWatcher-<version>-portable.zip`
+- **Instalador:** `dist\imageWatcher-<version>-setup.exe` (NSIS)
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File packaging\windows\build_exe.ps1
+powershell -ExecutionPolicy Bypass -File packaging\windows\build_windows.ps1
 ```
 
-Salida: `dist\imageWatcher.exe`
+El script compila una distribucion **onedir** con PyInstaller, copia `ffmpeg.exe`
+junto al ejecutable y crea el ZIP y el instalador.
 
-## Importante: limitacion real
+## Backend Windows
 
-Este clon esta escrito para **Linux** (captura con Gdk/Xlib o
-xdg-desktop-portal, atajos con `XGrabKey` o el portal `GlobalShortcuts`,
-grabacion con `ffmpeg x11grab`/`wf-recorder`). Por eso el `.exe` se **compila**
-pero **no es funcional en Windows** salvo que se implemente un backend Windows
-(captura via Win32/GDI+, atajos con `RegisterHotKey`, grabacion con `gdigrab`).
+Esta version incluye un backend nativo para Windows:
 
-El spec y el script se incluyen para dejar el pipeline listo y reproducible.
-Para tener un `.exe` que realmente funcione hay que:
-
-1. Abstraer el backend de captura en `imagewatcher/capture.py` (interfaz comun).
-2. Anadir `imagewatcher/platform/windows.py` con captura `win32`/`mss` y `RegisterHotKey`.
-3. Sustituir `ffmpeg x11grab` por `ffmpeg gdigrab` en `imagewatcher/recorder.py`.
+- Captura de pantalla y region con `PIL.ImageGrab`/GDI (`imagewatcher/win32.py`).
+- Ventana activa, lista de ventanas y ventana bajo el puntero con Win32
+  (`GetForegroundWindow`, `EnumWindows`, `WindowFromPoint`).
+- Cursor real con `GetCursorInfo`/`DrawIconEx` (con respaldo de flecha).
+- Atajos globales con `RegisterHotKey` en un hilo con message loop.
+- Instancia unica con mutex con nombre.
+- Configuracion en `%APPDATA%\imageWatcher`.
+- Autostart en la carpeta Startup del usuario.
+- Grabacion con `ffmpeg -f gdigrab` (pantalla completa o region) y
+  `-draw_mouse 0/1`.
+- Captura con desplazamiento mediante rueda (`mouse_event`) y el mismo stitch
+  de Pillow.
 
 ## Requisitos del Python de compilacion
 
 PyGObject no tiene wheels oficiales en PyPI para Windows. Opciones:
 
-- **MSYS2**: instala `mingw-w64-x86_64-python-gobject` y compila con el Python de MSYS2.
+- **MSYS2**: instala `mingw-w64-x86_64-python-gobject` y usa ese Python.
 - **gvsbuild**: compila GTK3 + PyGObject para el Python nativo de Windows.
 
-Sin `gi` disponible, `PyInstaller` avisa y el `.exe` resultante no arrancara.
+Sin `gi` disponible, PyInstaller genera el ejecutable pero no arrancara.
+
+El script instala/actualiza `pyinstaller`, `pillow` e `imageio-ffmpeg`. Si ya hay
+un `ffmpeg` en el `PATH`, usa ese; si no, extrae el binario de `imageio-ffmpeg`
+y lo empaqueta como `ffmpeg.exe` junto al ejecutable.
+
+## NSIS
+
+El instalador usa `installer.nsi`. Instala NSIS con MSYS2:
+
+```bash
+pacman -S mingw-w64-x86_64-nsis
+```
+
+o descarga NSIS desde <https://nsis.sourceforge.io/>.
+
+## Limitaciones conocidas
+
+- La grabacion de audio del sistema no esta implementada en Windows.
+- Las notificaciones de escritorio usan el fallback de consola; no hay toasts.
+- La bandeja depende de `Gtk.StatusIcon`; si el build de GTK no la soporta, la
+  barra de captura sigue disponible.
+- Las superposiciones click-through pueden no ser perfectas en Win32.
+- `wf-recorder`, GNOME Shell y xdg-desktop-portal no aplican en Windows.
 
 ## Icono
 
-Si existe `packaging/assets/imagewatcher.ico` se usa como icono del ejecutable.
+Se usa `packaging/assets/imagewatcher.ico` como icono del ejecutable, del
+instalador y de la bandeja cuando el tema de iconos no tiene el icono Linux.

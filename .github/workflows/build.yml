@@ -52,24 +52,26 @@ jobs:
             dist/*.AppImage
 
   windows-exe:
-    name: .exe (best effort)
+    name: .exe portable + instalador (best effort)
     runs-on: windows-latest
     continue-on-error: true
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.14"
       - name: Instalar PyGObject (MSYS2/gvsbuild)
         continue-on-error: true
         run: |
-          pip install pyinstaller pillow
+          pip install pyinstaller pillow imageio-ffmpeg
           pip install pygobject
-      - name: Generar .exe
-        run: powershell -ExecutionPolicy Bypass -File packaging/windows/build_exe.ps1
-      - name: Subir .exe
+      - name: Generar portable + instalador
+        run: powershell -ExecutionPolicy Bypass -File packaging/windows/build_windows.ps1
+      - name: Subir artefactos Windows
         uses: actions/upload-artifact@v4
         with:
-          name: windows-exe
-          path: dist/imageWatcher.exe
+          name: windows-packages
+          path: |
+            dist/imageWatcher-*-portable.zip
+            dist/imageWatcher-*-setup.exe
           if-no-files-found: warn

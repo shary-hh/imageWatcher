@@ -30,6 +30,15 @@ def test_parse_modifiers_and_key():
     assert manager._parse("") is None
 
 
+def test_windows_hotkey_mapping():
+    from imagewatcher.hotkeys import windows_hotkey
+
+    assert windows_hotkey("Ctrl+Alt+1") == (0x0002 | 0x0001, 0x31)
+    assert windows_hotkey("Print") == (0, 0x2C)
+    assert windows_hotkey("Shift+F2") == (0x0004, 0x71)
+    assert windows_hotkey("") is None
+
+
 def test_parse_cinnamon_accelerator():
     from imagewatcher.hotkeys import parse_accelerator, parse_hotkey
 

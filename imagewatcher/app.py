@@ -248,6 +248,10 @@ class Application:
     def _build_tray(self):
         self._indicator = None
         self._tray = None
+        if session.is_windows():
+            # Gtk.StatusIcon no es fiable en el backend Win32; la barra de
+            # captura y los atajos globales siguen disponibles.
+            return
         if self._build_indicator():
             return
         self._build_status_icon()
@@ -277,7 +281,24 @@ class Application:
     def _build_status_icon(self):
         try:
             icon = Gtk.StatusIcon()
-            icon.set_from_icon_name("accessories-screenshot")
+            if ui.has_icon("accessories-screenshot"):
+                icon.set_from_icon_name("accessories-screenshot")
+            else:
+                candidates = []
+                if getattr(sys, "frozen", False):
+                    candidates.append(Path(sys.executable).resolve().parent / "imagewatcher.ico")
+                candidates.append(
+                    Path(__file__).resolve().parent.parent
+                    / "packaging"
+                    / "assets"
+                    / "imagewatcher.ico"
+                )
+                for candidate in candidates:
+                    if candidate.exists():
+                        icon.set_from_file(str(candidate))
+                        break
+                else:
+                    icon.set_from_icon_name("image-x-generic")
             icon.set_tooltip_text(f"{__app_name__} {__version__}")
             icon.connect("activate", lambda *_: self.bar.present())
             icon.connect("popup-menu", self._show_tray_menu)
@@ -1545,6 +1566,18 @@ class PreferencesDialog(Gtk.Dialog):
             dialog.destroy()
 
     def _autostart_path(self):
+        if session.is_windows():
+            appdata = os.environ.get("APPDATA")
+            base = Path(appdata) if appdata else Path.home() / "AppData" / "Roaming"
+            return (
+                base
+                / "Microsoft"
+                / "Windows"
+                / "Start Menu"
+                / "Programs"
+                / "Startup"
+                / f"{__app_id__}.cmd"
+            )
         return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "autostart" / f"{__app_id__}.desktop"
 
     def _autostart_enabled(self):
@@ -1552,6 +1585,27 @@ class PreferencesDialog(Gtk.Dialog):
 
     def _set_autostart(self, enabled):
         path = self._autostart_path()
+        if session.is_windows():
+            if enabled:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                if getattr(sys, "frozen", False):
+                    target = f'"{sys.executable}"'
+                    cwd = str(Path(sys.executable).resolve().parent)
+                else:
+                    python = Path(sys.executable)
+                    pythonw = python.with_name("pythonw.exe")
+                    executable = pythonw if pythonw.exists() else python
+                    target = f'"{executable}" -m imagewatcher'
+                    cwd = str(Path(__file__).resolve().parent.parent)
+                path.write_text(
+                    "@echo off\r\n"
+                    f'cd /d "{cwd}"\r\n'
+                    f'start "" {target}\r\n',
+                    encoding="utf-8",
+                )
+            elif path.exists():
+                path.unlink()
+            return
         if enabled:
             path.parent.mkdir(parents=True, exist_ok=True)
             project = Path(__file__).resolve().parent.parent
@@ -1573,7 +1627,12 @@ def main():
         level=logging.INFO,
         format="%(levelname)s %(name)s: %(message)s",
     )
-    if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+    session.prepare_platform()
+    if (
+        not session.is_windows()
+        and not os.environ.get("DISPLAY")
+        and not os.environ.get("WAYLAND_DISPLAY")
+    ):
         logger.error("Se requiere una sesion grafica X11 o Wayland.")
         return 1
     instance = SingleInstance()

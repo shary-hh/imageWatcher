@@ -4,9 +4,11 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
+from pathlib import Path
 
 import gi
 
@@ -20,12 +22,35 @@ from . import capture, session, ui  # noqa: E402
 
 
 def ffmpeg_path():
-    return shutil.which("ffmpeg")
+    candidates = []
+    if getattr(sys, "frozen", False):
+        base = Path(sys.executable).resolve().parent
+        candidates += [
+            base / "ffmpeg.exe",
+            base / "_internal" / "ffmpeg.exe",
+            base / "ffmpeg" / "ffmpeg.exe",
+        ]
+        bundled = getattr(sys, "_MEIPASS", None)
+        if bundled:
+            candidates.append(Path(bundled) / "ffmpeg.exe")
+    found = shutil.which("ffmpeg")
+    if found:
+        candidates.append(Path(found))
+    for candidate in candidates:
+        try:
+            if candidate.is_file():
+                return str(candidate)
+        except OSError:
+            continue
+    return None
 
 
 def has_encoder(name):
+    ffmpeg = ffmpeg_path()
+    if not ffmpeg:
+        return False
     try:
-        out = subprocess.run([ffmpeg_path(), "-hide_banner", "-encoders"],
+        out = subprocess.run([ffmpeg, "-hide_banner", "-encoders"],
                              capture_output=True, text=True, timeout=10)
         return name in out.stdout
     except Exception:
@@ -33,6 +58,8 @@ def has_encoder(name):
 
 
 def _detect_backend():
+    if session.is_windows():
+        return "windows"
     if not capture.is_wayland():
         return "x11"
     if session.is_gnome():
@@ -206,6 +233,7 @@ class RecorderWindow(Gtk.Window):
         self.set_default_size(440, 300)
         subtitle = {
             "x11": "Video con ffmpeg",
+            "windows": "Video con ffmpeg (gdigrab)",
             "wf-recorder": "Video con wf-recorder",
             "gnome": "Video con GNOME Shell",
         }.get(self.backend, "Grabacion no disponible")
@@ -281,7 +309,7 @@ class RecorderWindow(Gtk.Window):
 
         grid.attach(Gtk.Label(label="Cursor del raton:", xalign=0), 0, 5, 1, 1)
         self.cursor_check = Gtk.CheckButton()
-        self._cursor_available = self.backend in ("x11", "gnome")
+        self._cursor_available = self.backend in ("x11", "gnome", "windows")
         self.cursor_check.set_active(
             config.get("record_cursor", True) if self._cursor_available else False
         )
@@ -366,6 +394,11 @@ class RecorderWindow(Gtk.Window):
         elif self.backend == "x11" and not ffmpeg_path():
             self.start_btn.set_sensitive(False)
             self.status.set_text("ffmpeg no esta instalado (sudo apt install ffmpeg)")
+        elif self.backend == "windows" and not ffmpeg_path():
+            self.start_btn.set_sensitive(False)
+            self.status.set_text(
+                "ffmpeg no esta disponible. Reinstala la aplicacion o instala ffmpeg."
+            )
 
     def _on_key(self, _widget, event):
         from gi.repository import Gdk
@@ -589,7 +622,51 @@ class RecorderWindow(Gtk.Window):
                 cmd += [f"--audio={monitor}"]
         return cmd
 
+    def _build_command_windows(self):
+        ffmpeg = ffmpeg_path()
+        if not ffmpeg:
+            return None
+        fps = self._target_fps()
+        self._prepare_output()
+        target = self._temp_path or self.output_path
+
+        if self._area_is_region() and self.region is not None:
+            x, y = self.region_offset
+            width, height = self.region.width, self.region.height
+        else:
+            from . import win32
+
+            x, y, width, height = win32.virtual_screen_rect()
+
+        # yuv420p exige dimensiones pares.
+        width = max(2, width - width % 2)
+        height = max(2, height - height % 2)
+
+        if has_encoder("libx264"):
+            vcodec = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"]
+        else:
+            vcodec = ["-c:v", "mpeg4", "-qscale:v", "5"]
+
+        cmd = [
+            ffmpeg,
+            "-y",
+            "-hide_banner",
+            "-loglevel", "error",
+            "-f", "gdigrab",
+            "-framerate", str(fps),
+            "-draw_mouse", "1" if self.cursor_check.get_active() else "0",
+            "-offset_x", str(int(x)),
+            "-offset_y", str(int(y)),
+            "-video_size", f"{width}x{height}",
+            "-i", "desktop",
+            "-vf", "crop=trunc(iw/2)*2:trunc(ih/2)*2",
+        ]
+        cmd += ["-r", str(fps)] + vcodec + [target]
+        return cmd
+
     def _build_command(self):
+        if session.is_windows():
+            return self._build_command_windows()
         if capture.is_wayland():
             return self._build_command_wayland()
         display = os.environ.get("DISPLAY", ":0.0")
@@ -642,7 +719,9 @@ class RecorderWindow(Gtk.Window):
     def _can_start(self):
         if self.backend is None:
             return False
-        if not ffmpeg_path() and (self.backend == "x11" or self._is_gif()):
+        if not ffmpeg_path() and (
+            self.backend in ("x11", "windows") or self._is_gif()
+        ):
             return False
         return True
 

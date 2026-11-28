@@ -8,6 +8,11 @@ import os
 spec_dir = os.path.dirname(os.path.abspath(SPEC))
 project_root = os.path.abspath(os.path.join(spec_dir, "..", ".."))
 icon_path = os.path.join(spec_dir, "..", "assets", "imagewatcher.ico")
+svg_path = os.path.join(spec_dir, "..", "assets", "imagewatcher.svg")
+ffmpeg_path = os.environ.get("IMAGEWATCHER_FFMPEG") or os.path.join(
+    spec_dir, "ffmpeg.exe"
+)
+binaries = [(ffmpeg_path, ".")] if os.path.exists(ffmpeg_path) else []
 
 hiddenimports = [
     "imagewatcher",
@@ -19,6 +24,7 @@ hiddenimports = [
     "imagewatcher.hotkeys",
     "imagewatcher.config",
     "imagewatcher.gtk_util",
+    "imagewatcher.win32",
     "imagewatcher.tools.color_picker",
     "imagewatcher.tools.magnifier",
     "imagewatcher.tools.ruler",
@@ -37,8 +43,6 @@ hiddenimports = [
     "PIL.ImageFilter",
     "PIL.ImageEnhance",
     "PIL.ImageOps",
-    "Xlib",
-    "Xlib.display",
 ]
 
 try:
@@ -50,10 +54,30 @@ try:
 except Exception:
     datas = []
 
+if os.path.exists(icon_path):
+    datas.append((icon_path, "."))
+if os.path.exists(svg_path):
+    datas.append((svg_path, os.path.join("share", "icons", "hicolor", "scalable", "apps")))
+
+gtk_dir = os.environ.get("IMAGEWATCHER_GTK_DIR")
+if gtk_dir:
+    for sub in (
+        "etc/fonts",
+        "etc/gtk-3.0",
+        "share/fontconfig",
+        "share/themes",
+        "share/glib-2.0",
+        "share/gtk-3.0",
+        "share/icons",
+    ):
+        source = os.path.join(gtk_dir, sub)
+        if os.path.isdir(source):
+            datas.append((source, sub))
+
 a = Analysis(
     [os.path.join(spec_dir, "entry.py")],
     pathex=[project_root],
-    binaries=[],
+    binaries=binaries,
     datas=datas,
     hiddenimports=hiddenimports,
     hookspath=[],
@@ -64,13 +88,12 @@ a = Analysis(
     cipher=None,
     noarchive=False,
 )
-pyz = PYZ(a.pure, a.zipped_data)
+pyz = PYZ(a.pure)
 
 exe = EXE(
     pyz,
     a.scripts,
     a.binaries,
-    a.zipfiles,
     a.datas,
     [],
     name="imageWatcher",
