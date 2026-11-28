@@ -144,6 +144,31 @@ def test_preferences_lists_every_hotkey_action(monkeypatch, tmp_path):
     assert dialog.favorite_checks["color_format"].get_active() is False
 
 
+def test_hotkey_entry_records_key_combination(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from gi.repository import Gdk, Gtk
+
+    from imagewatcher import app as app_module
+    from imagewatcher import config as config_module
+    from imagewatcher.config import Config
+
+    monkeypatch.setattr(config_module, "CONFIG_DIR", tmp_path)
+    monkeypatch.setattr(config_module, "CONFIG_FILE", tmp_path / "config.json")
+    monkeypatch.setattr(
+        app_module.Gtk.Dialog, "run", lambda self: Gtk.ResponseType.CANCEL
+    )
+    dialog = app_module.PreferencesDialog(SimpleNamespace(config=Config(), bar=None))
+    entry = dialog.hotkey_entries["color"]
+    event = SimpleNamespace(
+        keyval=Gdk.KEY_c,
+        state=Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.MOD1_MASK,
+    )
+    assert dialog._on_hotkey_key_press(entry, event) is True
+    assert entry.get_text() == "Ctrl+Alt+C"
+    dialog.destroy()
+
+
 def test_grab_and_release():
     manager = HotkeyManager()
     manager.set_callbacks({"fullscreen": lambda: None})

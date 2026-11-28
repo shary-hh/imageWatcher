@@ -307,6 +307,8 @@ class HotkeyManager:
         self._win_thread_id = None
         self._win_bindings = {}
         self._win_ready = None
+        self._win_hwnd = None
+        self._win_wndproc = None
 
     def _parse(self, spec):
         return parse_hotkey(spec)
@@ -554,9 +556,84 @@ class HotkeyManager:
 
         user32 = ctypes.windll.user32
         kernel32 = ctypes.windll.kernel32
+        kernel32.GetModuleHandleW.restype = wintypes.HINSTANCE
+        kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+        user32.CreateWindowExW.restype = wintypes.HWND
+        user32.CreateWindowExW.argtypes = [
+            wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+            ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+            wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
+        ]
+        user32.RegisterHotKey.argtypes = [
+            wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT,
+        ]
+        user32.DefWindowProcW.restype = wintypes.LPARAM
+        user32.DefWindowProcW.argtypes = [
+            wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+        ]
+        user32.DestroyWindow.argtypes = [wintypes.HWND]
+        user32.UnregisterClassW.argtypes = [wintypes.LPCWSTR, wintypes.HINSTANCE]
         self._win_thread_id = kernel32.GetCurrentThreadId()
         bindings = {}
+        wndproc_type = ctypes.WINFUNCTYPE(
+            wintypes.LPARAM,
+            wintypes.HWND,
+            wintypes.UINT,
+            wintypes.WPARAM,
+            wintypes.LPARAM,
+        )
+
+        class WNDCLASSW(ctypes.Structure):
+            _fields_ = [
+                ("style", wintypes.UINT),
+                ("lpfnWndProc", wndproc_type),
+                ("cbClsExtra", ctypes.c_int),
+                ("cbWndExtra", ctypes.c_int),
+                ("hInstance", wintypes.HINSTANCE),
+                ("hIcon", wintypes.HICON),
+                ("hCursor", wintypes.HANDLE),
+                ("hbrBackground", wintypes.HBRUSH),
+                ("lpszMenuName", wintypes.LPCWSTR),
+                ("lpszClassName", wintypes.LPCWSTR),
+            ]
+
+        @wndproc_type
+        def wndproc(hwnd, message, wparam, lparam):
+            if message == WINDOWS_WM_HOTKEY:
+                action = bindings.get(int(wparam))
+                callback = self._callbacks.get(action) if action else None
+                if callback:
+                    GLib.idle_add(callback)
+                return 0
+            if message == 0x0010:  # WM_CLOSE
+                user32.DestroyWindow(hwnd)
+                return 0
+            if message == 0x0002:  # WM_DESTROY
+                user32.PostQuitMessage(0)
+                return 0
+            return user32.DefWindowProcW(hwnd, message, wparam, lparam)
+
+        self._win_wndproc = wndproc
+        class_name = f"imageWatcherHotkeys_{os.getpid()}_{self._win_thread_id}"
+        instance = kernel32.GetModuleHandleW(None)
+        wc = WNDCLASSW()
+        wc.lpfnWndProc = wndproc
+        wc.hInstance = instance
+        wc.lpszClassName = class_name
+        atom = user32.RegisterClassW(ctypes.byref(wc))
+        hwnd = None
         try:
+            if not atom and kernel32.GetLastError() != 1410:  # class already exists
+                self.failures.append("Windows: no se pudo crear la ventana de atajos")
+                return
+            hwnd = user32.CreateWindowExW(
+                0, class_name, "imageWatcherHotkeys", 0, 0, 0, 0, 0,
+                0, 0, instance, None,
+            )
+            if not hwnd:
+                self.failures.append("Windows: no se pudo crear la ventana de atajos")
+                return
+            self._win_hwnd = hwnd
             next_id = 1
             for action, spec in hotkeys.items():
                 parsed = windows_hotkey(spec)
@@ -567,7 +644,7 @@ class HotkeyManager:
                 mods, vk = parsed
                 hotkey_id = 0xB000 + next_id
                 if user32.RegisterHotKey(
-                    None, hotkey_id, mods | WINDOWS_MOD_NOREPEAT, vk
+                    hwnd, hotkey_id, mods | WINDOWS_MOD_NOREPEAT, vk
                 ):
                     bindings[hotkey_id] = action
                     next_id += 1
@@ -581,16 +658,20 @@ class HotkeyManager:
 
         msg = wintypes.MSG()
         while self._running and user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
-            if msg.message == WINDOWS_WM_HOTKEY:
-                action = bindings.get(int(msg.wParam))
-                callback = self._callbacks.get(action) if action else None
-                if callback:
-                    GLib.idle_add(callback)
+            user32.TranslateMessage(ctypes.byref(msg))
+            user32.DispatchMessageW(ctypes.byref(msg))
         for hotkey_id in list(bindings):
             try:
-                user32.UnregisterHotKey(None, hotkey_id)
+                user32.UnregisterHotKey(hwnd, hotkey_id)
             except Exception:
                 pass
+        if hwnd:
+            try:
+                user32.DestroyWindow(hwnd)
+                user32.UnregisterClassW(class_name, instance)
+            except Exception:
+                pass
+        self._win_hwnd = None
         self._win_bindings = {}
 
     def start(self, hotkeys):
@@ -697,7 +778,14 @@ class HotkeyManager:
         if self._bus is not None or self._portal_session is not None:
             self._close_portal()
         self._running = False
-        if self._win_thread_id is not None:
+        if self._win_hwnd is not None:
+            try:
+                import ctypes
+
+                ctypes.windll.user32.PostMessageW(self._win_hwnd, 0x0010, 0, 0)
+            except Exception:
+                pass
+        elif self._win_thread_id is not None:
             try:
                 import ctypes
 
@@ -710,6 +798,7 @@ class HotkeyManager:
             self._win_thread.join(timeout=1.0)
             self._win_thread = None
         self._win_thread_id = None
+        self._win_hwnd = None
         if self._thread is not None:
             self._thread.join(timeout=1.0)
             self._thread = None

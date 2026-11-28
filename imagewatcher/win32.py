@@ -225,19 +225,19 @@ def prepare():
                 pass
             share = internal / "share"
             if share.is_dir():
-                os.environ.setdefault("XDG_DATA_DIRS", str(share))
+                os.environ["XDG_DATA_DIRS"] = str(share)
             typelibs = internal / "gi_typelibs"
             if typelibs.is_dir():
-                os.environ.setdefault("GI_TYPELIB_PATH", str(typelibs))
+                os.environ["GI_TYPELIB_PATH"] = str(typelibs)
             cache = internal / "lib" / "gdk-pixbuf" / "loaders.cache"
             if cache.is_file():
-                os.environ.setdefault("GDK_PIXBUF_MODULE_FILE", str(cache))
+                os.environ["GDK_PIXBUF_MODULE_FILE"] = str(cache)
             fonts = internal / "etc" / "fonts"
             if fonts.is_dir():
-                os.environ.setdefault("FONTCONFIG_PATH", str(fonts))
+                os.environ["FONTCONFIG_PATH"] = str(fonts)
                 font_conf = fonts / "fonts.conf"
                 if font_conf.is_file():
-                    os.environ.setdefault("FONTCONFIG_FILE", str(font_conf))
+                    os.environ["FONTCONFIG_FILE"] = str(font_conf)
         candidates += [base / "gtk", base]
     else:
         candidates.append(Path(__file__).resolve().parent.parent / "gtk")
@@ -253,10 +253,10 @@ def prepare():
         os.environ["PATH"] = str(bin_dir) + os.pathsep + os.environ.get("PATH", "")
         typelib = candidate / "lib" / "girepository-1.0"
         if typelib.is_dir():
-            os.environ.setdefault("GI_TYPELIB_PATH", str(typelib))
+            os.environ["GI_TYPELIB_PATH"] = str(typelib)
         share = candidate / "share"
         if share.is_dir():
-            os.environ.setdefault("XDG_DATA_DIRS", str(share))
+            os.environ["XDG_DATA_DIRS"] = str(share)
         cache = (
             candidate
             / "lib"
@@ -265,7 +265,13 @@ def prepare():
             / "loaders.cache"
         )
         if cache.is_file():
-            os.environ.setdefault("GDK_PIXBUF_MODULE_FILE", str(cache))
+            os.environ["GDK_PIXBUF_MODULE_FILE"] = str(cache)
+        fonts = candidate / "etc" / "fonts"
+        if fonts.is_dir():
+            os.environ["FONTCONFIG_PATH"] = str(fonts)
+            font_conf = fonts / "fonts.conf"
+            if font_conf.is_file():
+                os.environ["FONTCONFIG_FILE"] = str(font_conf)
         break
 
 

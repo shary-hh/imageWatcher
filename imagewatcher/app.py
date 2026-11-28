@@ -1369,6 +1369,10 @@ class PreferencesDialog(Gtk.Dialog):
             entry = Gtk.Entry()
             entry.set_text(hotkeys.get(action, default))
             entry.set_placeholder_text("Sin atajo")
+            entry.set_tooltip_text(
+                "Escribe el atajo o pulsa la combinacion, por ejemplo Ctrl+Alt+C."
+            )
+            entry.connect("key-press-event", self._on_hotkey_key_press)
             grid.attach(entry, 1, row, 1, 1)
             self.hotkey_entries[action] = entry
             row += 1
@@ -1376,6 +1380,46 @@ class PreferencesDialog(Gtk.Dialog):
         scroller.add(content)
         box.pack_start(scroller, True, True, 0)
         return box
+
+    def _on_hotkey_key_press(self, entry, event):
+        """Captura una combinacion de teclas en el campo de atajo."""
+        keyval = event.keyval
+        if keyval == Gdk.KEY_Escape:
+            entry.set_text("")
+            return True
+
+        name = Gdk.keyval_name(keyval)
+        if not name:
+            return False
+        modifier_keys = {
+            "Control_L", "Control_R", "Alt_L", "Alt_R", "Shift_L", "Shift_R",
+            "Super_L", "Super_R", "Meta_L", "Meta_R", "Caps_Lock", "Num_Lock",
+            "ISO_Level3_Shift",
+        }
+        if name in modifier_keys:
+            return True
+
+        modifiers = []
+        state = event.state
+        if state & Gdk.ModifierType.CONTROL_MASK:
+            modifiers.append("Ctrl")
+        if state & Gdk.ModifierType.MOD1_MASK:
+            modifiers.append("Alt")
+        if state & Gdk.ModifierType.SHIFT_MASK:
+            modifiers.append("Shift")
+        if state & Gdk.ModifierType.SUPER_MASK:
+            modifiers.append("Super")
+
+        # Sin modificadores se permite escribir el texto a mano. Print es la
+        # excepcion util (Impr Pant se suele querer sin modificadores).
+        if not modifiers and name != "Print":
+            return False
+
+        if len(name) == 1 and name.isalpha():
+            name = name.upper()
+        entry.set_text("+".join(modifiers + [name]))
+        entry.set_position(-1)
+        return True
 
     def _use_print_for(self, _button=None, action="fullscreen"):
         if not self.hotkey_entries or action not in self.hotkey_entries:
@@ -1538,6 +1582,29 @@ class PreferencesDialog(Gtk.Dialog):
                 "No se pudieron liberar los atajos de Cinnamon: %s", conflicts
             )
         self.app.apply_hotkeys()
+        self._show_hotkey_failures()
+
+    def _show_hotkey_failures(self):
+        failures = list(getattr(self.app.hotkeys, "failures", []))
+        if not failures:
+            return
+        dialog = Gtk.MessageDialog(
+            transient_for=self,
+            modal=True,
+            message_type=Gtk.MessageType.WARNING,
+            buttons=Gtk.ButtonsType.OK,
+            text="No se pudieron registrar todos los atajos",
+        )
+        dialog.format_secondary_text(
+            "\n".join(failures)
+            + "\n\nPrueba con otra combinacion o cierra la aplicacion que "
+            "los este usando."
+        )
+        ui.apply_dark(dialog)
+        try:
+            dialog.run()
+        finally:
+            dialog.destroy()
 
     def _confirm_free_cinnamon(self, conflicts):
         combos = sorted({accel for accels in conflicts.values() for accel in accels})
