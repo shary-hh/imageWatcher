@@ -20,6 +20,7 @@ from PIL import (  # noqa: E402
 )
 
 from . import __version__, capture, share, ui  # noqa: E402
+from .config import build_auto_save_path  # noqa: E402
 from .gtk_util import pil_to_pixbuf  # noqa: E402
 
 FONT_CANDIDATES = [
@@ -1447,12 +1448,17 @@ class EditorWindow(Gtk.Window):
         dialog.add_buttons("Cancelar", Gtk.ResponseType.CANCEL, "Guardar", Gtk.ResponseType.ACCEPT)
         dialog.set_do_overwrite_confirmation(True)
         try:
-            directory = self.config.ensure_save_dir()
-            dialog.set_current_folder(str(directory))
+            candidate = build_auto_save_path(self.config)
+            dialog.set_current_folder(str(candidate.parent))
+            dialog.set_current_name(candidate.name)
         except Exception:
-            pass
-        fmt = self.config.get("save_format", "png")
-        dialog.set_current_name(f"captura.{fmt}")
+            try:
+                directory = self.config.ensure_save_dir()
+                dialog.set_current_folder(str(directory))
+                fmt = self.config.get("save_format", "png")
+                dialog.set_current_name(f"captura.{fmt}")
+            except Exception:
+                pass
         if dialog.run() == Gtk.ResponseType.ACCEPT:
             path = dialog.get_filename()
             dialog.destroy()

@@ -1,4 +1,5 @@
 """Persistencia de configuracion en ~/.config/imagewatcher/config.json."""
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -15,11 +16,22 @@ else:
     CONFIG_DIR = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / __app_id__
 CONFIG_FILE = CONFIG_DIR / "config.json"
 
+SAVE_FOLDER_PRESETS = {
+    "none": "",
+    "day": "%Y-%m-%d",
+    "month": "%Y-%m",
+    "year_month_day": "%Y/%m/%d",
+}
+DEFAULT_SAVE_FILENAME_PATTERN = "captura_%Y%m%d_%H%M%S"
+
 DEFAULTS = {
     "save_dir": str(Path.home() / "Pictures" / "imageWatcher"),
     "save_format": "png",
     "jpeg_quality": 90,
     "auto_save": False,
+    "save_folder_preset": "none",
+    "save_folder_pattern": "%Y/%m/%d",
+    "save_filename_pattern": DEFAULT_SAVE_FILENAME_PATTERN,
     "copy_to_clipboard": True,
     "open_editor": True,
     "capture_cursor": False,
@@ -101,3 +113,73 @@ class Config:
         path = Path(self.data["save_dir"]).expanduser()
         path.mkdir(parents=True, exist_ok=True)
         return path
+
+
+def _safe_relative_parts(pattern, now, max_depth=8):
+    """Expande una plantilla de subcarpeta sin permitir salir de save_dir."""
+    if not isinstance(pattern, str) or not pattern.strip():
+        return []
+    try:
+        expanded = now.strftime(pattern)
+    except ValueError:
+        return []
+    parts = []
+    for raw in expanded.replace("\\", "/").split("/"):
+        part = raw.strip()
+        if not part or part in (".", "..") or "\x00" in part:
+            continue
+        parts.append(part)
+        if len(parts) >= max_depth:
+            break
+    return parts
+
+
+def _render_filename(pattern, now):
+    """Expande la plantilla de nombre y elimina separadores de ruta."""
+    default = now.strftime(DEFAULT_SAVE_FILENAME_PATTERN)
+    if not isinstance(pattern, str) or not pattern.strip():
+        return default
+    try:
+        expanded = now.strftime(pattern)
+    except ValueError:
+        return default
+    name = expanded.replace("\\", "/").split("/")[-1].strip()
+    if not name or name in (".", ".."):
+        return default
+    return name
+
+
+def _safe_extension(value):
+    ext = str(value or "png").strip().lower().lstrip(".")
+    if ext == "jpeg":
+        ext = "jpg"
+    if not ext or not all(ch.isalnum() for ch in ext):
+        return "png"
+    return ext
+
+
+def build_auto_save_path(config, now=None, create=True):
+    """Construye la ruta de autoguardado segun carpeta, fecha y plantilla."""
+    now = now or datetime.now()
+    base = Path(config.ensure_save_dir()).expanduser()
+    preset = config.get("save_folder_preset", "none") or "none"
+    if preset == "custom":
+        folder_pattern = config.get("save_folder_pattern", "")
+    else:
+        folder_pattern = SAVE_FOLDER_PRESETS.get(preset, "")
+    parts = _safe_relative_parts(folder_pattern, now)
+    folder = base.joinpath(*parts) if parts else base
+    if create:
+        folder.mkdir(parents=True, exist_ok=True)
+    filename = _render_filename(
+        config.get("save_filename_pattern", DEFAULT_SAVE_FILENAME_PATTERN),
+        now,
+    )
+    ext = _safe_extension(config.get("save_format", "png"))
+    candidate = folder / f"{filename}.{ext}"
+    if create:
+        counter = 1
+        while candidate.exists():
+            candidate = folder / f"{filename}_{counter}.{ext}"
+            counter += 1
+    return candidate

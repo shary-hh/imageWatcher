@@ -17,7 +17,7 @@ from gi.repository import Gdk, GLib, Gtk  # noqa: E402
 
 from . import __app_id__, __app_name__, __version__, capture, session, ui
 from .actions import HOTKEY_ACTIONS
-from .config import Config
+from .config import Config, build_auto_save_path
 from .editor import EditorWindow
 from .hotkeys import (
     HotkeyManager,
@@ -251,6 +251,13 @@ class Application:
         if session.is_windows():
             # Gtk.StatusIcon no es fiable en el backend Win32; la barra de
             # captura y los atajos globales siguen disponibles.
+            return
+        if session.is_cinnamon() and not session.is_wayland():
+            # En Cinnamon (X11) la bandeja admite Gtk.StatusIcon por XEmbed.
+            # AyatanaAppIndicator puede mostrar a la vez el icono SNI y su
+            # fallback XEmbed si el watcher SNI aun no esta listo al iniciar
+            # sesion, dejando dos iconos duplicados.
+            self._build_status_icon()
             return
         if self._build_indicator():
             return
@@ -647,7 +654,7 @@ class Application:
             except Exception:
                 path = None
         if self.config.get("open_editor", True):
-            self._open_editor(image)
+            self._open_editor(image, path=path)
             self._set_bar_visible(True)
         else:
             if path:
@@ -657,23 +664,27 @@ class Application:
             self._set_bar_visible(True)
 
     def _auto_save(self, image):
-        directory = self.config.ensure_save_dir()
-        fmt = self.config.get("save_format", "png")
-        filename = time.strftime("captura_%Y%m%d_%H%M%S") + f".{fmt}"
-        path = os.path.join(str(directory), filename)
+        path = str(build_auto_save_path(self.config))
+        fmt = str(self.config.get("save_format", "png")).strip().lower().lstrip(".")
         if fmt in ("jpg", "jpeg"):
             from PIL import Image
 
             background = Image.new("RGB", image.size, (255, 255, 255))
             background.paste(image, mask=image.getchannel("A"))
             background.save(path, quality=self.config.get("jpeg_quality", 90))
+        elif fmt in ("bmp", "gif"):
+            image.convert("RGB").save(path)
+        elif fmt == "pdf":
+            image.convert("RGB").save(path, "PDF", resolution=100.0)
         else:
             image.save(path)
         return path
 
     # -------------------------------------------------------------- editor
-    def _open_editor(self, image):
+    def _open_editor(self, image, path=None):
         editor = EditorWindow(image, self.config, capture_callback=lambda: self.do_capture("region"))
+        if path:
+            editor.current_path = path
         editor.connect("destroy", lambda *_: self._forget_editor(editor))
         self.editors.append(editor)
         editor.present()
@@ -1283,7 +1294,110 @@ class PreferencesDialog(Gtk.Dialog):
         self.autosave_check = Gtk.CheckButton(label="Guardar automaticamente al capturar")
         self.autosave_check.set_active(self.config.get("auto_save", False))
         box.pack_start(self.autosave_check, False, False, 0)
+
+        folder_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        folder_row.pack_start(Gtk.Label(label="Organizar por fecha:"), False, False, 0)
+        self.folder_combo = Gtk.ComboBoxText()
+        for preset, label in [
+            ("none", "Sin subcarpeta"),
+            ("day", "Dia (AAAA-MM-DD)"),
+            ("month", "Mes (AAAA-MM)"),
+            ("year_month_day", "Ano / mes / dia (AAAA/MM/DD)"),
+            ("custom", "Personalizado..."),
+        ]:
+            self.folder_combo.append(preset, label)
+        active_folder = self.config.get("save_folder_preset", "none") or "none"
+        if active_folder not in ("none", "day", "month", "year_month_day", "custom"):
+            active_folder = "none"
+        self.folder_combo.set_active_id(active_folder)
+        folder_row.pack_start(self.folder_combo, False, False, 0)
+        box.pack_start(folder_row, False, False, 0)
+
+        pattern_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        pattern_row.pack_start(Gtk.Label(label="Subcarpeta personalizada:"), False, False, 0)
+        self.folder_pattern_entry = Gtk.Entry()
+        self.folder_pattern_entry.set_text(
+            self.config.get("save_folder_pattern", "%Y/%m/%d") or "%Y/%m/%d"
+        )
+        self.folder_pattern_entry.set_placeholder_text("%Y/%m/%d")
+        self.folder_pattern_entry.set_tooltip_text(
+            "Plantilla de fecha para la subcarpeta: %Y ano, %m mes, %d dia, "
+            "%H hora, %M minuto. Usa / para crear niveles de carpetas."
+        )
+        pattern_row.pack_start(self.folder_pattern_entry, True, True, 0)
+        box.pack_start(pattern_row, False, False, 0)
+
+        name_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+        name_row.pack_start(Gtk.Label(label="Plantilla del nombre:"), False, False, 0)
+        self.filename_pattern_entry = Gtk.Entry()
+        self.filename_pattern_entry.set_text(
+            self.config.get("save_filename_pattern", "captura_%Y%m%d_%H%M%S")
+            or "captura_%Y%m%d_%H%M%S"
+        )
+        self.filename_pattern_entry.set_placeholder_text("captura_%Y%m%d_%H%M%S")
+        self.filename_pattern_entry.set_tooltip_text(
+            "Plantilla del nombre del archivo sin extension: %Y ano, %m mes, "
+            "%d dia, %H hora, %M minuto, %S segundo, %A dia de la semana."
+        )
+        name_row.pack_start(self.filename_pattern_entry, True, True, 0)
+        box.pack_start(name_row, False, False, 0)
+
+        tokens_label = Gtk.Label(
+            label=(
+                "Tokens de fecha: %Y ano, %m mes, %d dia, %H hora, %M minuto, "
+                "%S segundo. Ejemplo: %Y-%m-%d/captura_%H-%M-%S"
+            ),
+            xalign=0,
+        )
+        tokens_label.set_line_wrap(True)
+        box.pack_start(tokens_label, False, False, 0)
+
+        self.save_preview_label = Gtk.Label(xalign=0)
+        self.save_preview_label.set_line_wrap(True)
+        self.save_preview_label.set_selectable(True)
+        box.pack_start(self.save_preview_label, False, False, 0)
+
+        self.folder_combo.connect("changed", self._on_folder_preset_changed)
+        self.dir_button.connect("file-set", self._update_save_preview)
+        self.format_combo.connect("changed", self._update_save_preview)
+        self.folder_pattern_entry.connect("changed", self._update_save_preview)
+        self.filename_pattern_entry.connect("changed", self._update_save_preview)
+        self._on_folder_preset_changed()
         return box
+
+    def _on_folder_preset_changed(self, *_args):
+        preset = self.folder_combo.get_active_id()
+        self.folder_pattern_entry.set_sensitive(preset == "custom")
+        self._update_save_preview()
+
+    def _update_save_preview(self, *_args):
+        if not hasattr(self, "save_preview_label"):
+            return
+
+        class _PreviewConfig:
+            def __init__(self, dialog):
+                self.dialog = dialog
+
+            def ensure_save_dir(self):
+                folder = self.dialog.dir_button.get_filename()
+                if not folder:
+                    folder = self.dialog.config.get("save_dir", "")
+                return Path(folder).expanduser()
+
+            def get(self, key, default=None):
+                values = {
+                    "save_folder_preset": self.dialog.folder_combo.get_active_id() or "none",
+                    "save_folder_pattern": self.dialog.folder_pattern_entry.get_text(),
+                    "save_filename_pattern": self.dialog.filename_pattern_entry.get_text(),
+                    "save_format": self.dialog.format_combo.get_active_text() or "png",
+                }
+                return values.get(key, default)
+
+        try:
+            preview = build_auto_save_path(_PreviewConfig(self), create=False)
+            self.save_preview_label.set_text(f"Ejemplo: {preview}")
+        except Exception as exc:
+            self.save_preview_label.set_text(f"Ejemplo no valido: {exc}")
 
     def _hotkeys_page(self):
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
@@ -1532,6 +1646,14 @@ class PreferencesDialog(Gtk.Dialog):
         self.config["save_format"] = self.format_combo.get_active_text() or "png"
         self.config["jpeg_quality"] = int(self.quality_spin.get_value())
         self.config["auto_save"] = self.autosave_check.get_active()
+        self.config["save_folder_preset"] = self.folder_combo.get_active_id() or "none"
+        self.config["save_folder_pattern"] = (
+            self.folder_pattern_entry.get_text().strip() or "%Y/%m/%d"
+        )
+        self.config["save_filename_pattern"] = (
+            self.filename_pattern_entry.get_text().strip()
+            or "captura_%Y%m%d_%H%M%S"
+        )
         self.config["hotkeys_enabled"] = self.hotkeys_check.get_active()
         for key, entry in self.hotkey_entries.items():
             self.config.data["hotkeys"][key] = entry.get_text().strip()

@@ -254,6 +254,44 @@ def test_ensure_save_dir(monkeypatch, tmp_path):
     assert directory.exists()
 
 
+def test_auto_save_path_uses_date_folder_and_name_pattern(monkeypatch, tmp_path):
+    from datetime import datetime
+
+    _patch_paths(monkeypatch, tmp_path)
+    cfg = config_module.Config()
+    cfg["save_dir"] = str(tmp_path / "capturas")
+    cfg["save_folder_preset"] = "year_month_day"
+    cfg["save_format"] = "jpg"
+    cfg["save_filename_pattern"] = "foto_%Y-%m-%d_%H-%M-%S"
+    now = datetime(2026, 12, 21, 13, 45, 7)
+    path = config_module.build_auto_save_path(cfg, now=now)
+    assert path.parent == tmp_path / "capturas" / "2026" / "12" / "21"
+    assert path.name == "foto_2026-12-21_13-45-07.jpg"
+    assert path.parent.exists()
+
+    # Dos capturas en el mismo segundo no se pisan.
+    path.write_bytes(b"x")
+    second = config_module.build_auto_save_path(cfg, now=now)
+    assert second.name == "foto_2026-12-21_13-45-07_1.jpg"
+
+
+def test_auto_save_path_custom_folder_cannot_escape_save_dir(monkeypatch, tmp_path):
+    from datetime import datetime
+
+    _patch_paths(monkeypatch, tmp_path)
+    cfg = config_module.Config()
+    cfg["save_dir"] = str(tmp_path / "capturas")
+    cfg["save_folder_preset"] = "custom"
+    cfg["save_folder_pattern"] = "../../%Y/%m"
+    cfg["save_filename_pattern"] = "../../nombre_%Y%m%d"
+    now = datetime(2026, 12, 21, 13, 45, 7)
+    path = config_module.build_auto_save_path(cfg, now=now)
+    base = (tmp_path / "capturas").resolve()
+    assert path.resolve().is_relative_to(base)
+    assert path.parent == base / "2026" / "12"
+    assert path.name == "nombre_20261221.png"
+
+
 def test_color_history_accumulates(monkeypatch, tmp_path, pump):
     _patch_paths(monkeypatch, tmp_path)
     from imagewatcher.app import Application
@@ -279,6 +317,32 @@ def test_color_history_accumulates(monkeypatch, tmp_path, pump):
         app._escape_grabber.stop()
         for widget in list(app._overlays.values()):
             widget.destroy()
+
+
+def test_tray_uses_single_status_icon_on_cinnamon_x11(monkeypatch):
+    """Cinnamon X11 usa solo Gtk.StatusIcon para evitar el icono duplicado."""
+    from types import SimpleNamespace
+
+    from imagewatcher import session
+    from imagewatcher.app import Application
+
+    calls = []
+    dummy = SimpleNamespace(
+        _indicator=None,
+        _tray=None,
+        _build_indicator=lambda: calls.append("indicator") or True,
+        _build_status_icon=lambda: calls.append("status"),
+    )
+    monkeypatch.setattr(session, "is_windows", lambda: False)
+    monkeypatch.setattr(session, "is_cinnamon", lambda: True)
+    monkeypatch.setattr(session, "is_wayland", lambda: False)
+    Application._build_tray(dummy)
+    assert calls == ["status"]
+
+    calls.clear()
+    monkeypatch.setattr(session, "is_wayland", lambda: True)
+    Application._build_tray(dummy)
+    assert calls == ["indicator"]
 
 
 def test_color_history_tray_entries_show_swatch(monkeypatch, tmp_path, pump):
