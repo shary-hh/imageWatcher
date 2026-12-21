@@ -3,7 +3,7 @@
 # Instala dependencias del sistema, crea el lanzador y la entrada de menu.
 set -euo pipefail
 
-DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 APPS_DIR="$HOME/.local/share/applications"
 BIN_DIR="$HOME/.local/bin"
 DESKTOP="$APPS_DIR/imagewatcher.desktop"

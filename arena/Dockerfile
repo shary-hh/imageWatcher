@@ -18,6 +18,6 @@ RUN if [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then \
 WORKDIR /app
 COPY . /app
 RUN python3 -m pip install --break-system-packages --no-cache-dir -r requirements-dev.txt \
- && chmod +x arena/run_arena.sh run.sh packaging/*.sh
+ && chmod +x arena/run_arena.sh scripts/*.sh packaging/*.sh
 
 CMD ["arena/run_arena.sh"]

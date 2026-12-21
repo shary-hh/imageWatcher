@@ -227,21 +227,21 @@ global directamente. imageWatcher usa los mecanismos estandar disponibles:
 ## Instalacion
 
 ```bash
-./install.sh        # instala dependencias, lanzador y entrada de menu
+./scripts/install.sh        # instala dependencias, lanzador y entrada de menu
 ```
 
 Si prefieres el paquete `.deb` del sistema, puedes compilarlo e instalarlo con
 un solo comando (pide tu contrasena para `sudo` y reinicia la aplicacion):
 
 ```bash
-./install_deb.sh            # compila si hace falta, instala y reinicia
-./install_deb.sh --test     # ademas ejecuta la arena de pruebas (si hay pytest)
+./scripts/install_deb.sh            # compila si hace falta, instala y reinicia
+./scripts/install_deb.sh --test     # ademas ejecuta la arena de pruebas (si hay pytest)
 ```
 
 O ejecutar directamente sin instalar:
 
 ```bash
-./run.sh
+./scripts/run.sh
 # o
 python3 -m imagewatcher
 ```
@@ -382,8 +382,7 @@ imagewatcher/
   tools/           selector de color, lupa, regla, punto de mira, transportador, pizarra
 arena/             arena de pruebas (tests + Xvfb + Docker)
 packaging/         scripts .deb / AppImage / Flatpak / RPM / .exe + assets
-run.sh             lanzador
-install.sh         instalador
+scripts/           lanzador, instalador y helper de .deb
 ```
 
 ## Seguridad

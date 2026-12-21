@@ -2,15 +2,15 @@
 # Construye e instala el paquete .deb de imageWatcher y reinicia la aplicacion.
 #
 # Uso:
-#   ./install_deb.sh                # compila si hace falta, instala y reinicia
-#   ./install_deb.sh --rebuild      # fuerza la compilacion antes de instalar
-#   ./install_deb.sh --test         # ejecuta la arena de pruebas antes de instalar
-#   ./install_deb.sh --no-restart   # instala sin cerrar/abrir imageWatcher
+#   ./scripts/install_deb.sh                # compila si hace falta, instala y reinicia
+#   ./scripts/install_deb.sh --rebuild      # fuerza la compilacion antes de instalar
+#   ./scripts/install_deb.sh --test         # ejecuta la arena de pruebas antes de instalar
+#   ./scripts/install_deb.sh --no-restart   # instala sin cerrar/abrir imageWatcher
 #
 # La instalacion usa sudo, asi que pedira tu contrasena.
 set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 VERSION="$(cd "$ROOT_DIR" && python3 -c 'from imagewatcher import __version__; print(__version__)')"
 DEB="$ROOT_DIR/dist/imagewatcher_${VERSION}_all.deb"
 
